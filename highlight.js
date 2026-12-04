@@ -34,10 +34,18 @@
   });
   window.postMessage({ channel: COLOR_CHANNEL, type: 'request-color' }, window.location.origin);
 
+  function hidden(element, style) {
+    return element.hidden || style?.display === 'none' ||
+      style?.visibility === 'hidden' || style?.visibility === 'collapse' ||
+      style?.opacity === '0' || style?.contentVisibility === 'hidden';
+  }
+
   function visible(element) {
     if (!element || !element.isConnected || !element.getClientRects?.().length) return false;
-    const style = window.getComputedStyle?.(element);
-    return style?.display !== 'none' && style?.visibility !== 'hidden' && style?.opacity !== '0';
+    for (let current = element; current; current = current.parentElement) {
+      if (hidden(current, window.getComputedStyle?.(current))) return false;
+    }
+    return true;
   }
 
   function ensureStyle() {
@@ -51,27 +59,93 @@
   }
 
   function rangesInTextNodes(root, query) {
-    if (!root || !query || !document.createTreeWalker || !document.createRange || !window.NodeFilter) return [];
+    if (!root || !query || !document.createRange) return [];
     const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     let expression;
     try { expression = new RegExp(escaped, 'giu'); }
     catch (_) { return []; }
 
-    const walker = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT);
+    // Atomic/replaced elements and explicit breaks must not join their neighbors.
+    const breaks = new Set(['BR', 'WBR', 'HR', 'IMG', 'INPUT', 'TEXTAREA', 'SELECT',
+      'IFRAME', 'OBJECT', 'EMBED', 'CANVAS', 'VIDEO', 'AUDIO', 'SVG', 'MATH']);
     const ranges = [];
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const text = node.textContent || '';
+    let parts = [];
+    let segments = [];
+    let length = 0;
+
+    function hasGeometry(range) {
+      return Array.from(range.getClientRects?.() || []).some(rect => rect.width > 0 && rect.height > 0);
+    }
+
+    function flush() {
+      if (!length) return;
+      const text = parts.join('');
       expression.lastIndex = 0;
       let match;
+      let startIndex = 0;
+      let endIndex = 0;
       while ((match = expression.exec(text)) !== null) {
-        if (!match[0].length) continue;
+        const end = match.index + match[0].length;
+        while (segments[startIndex].end <= match.index) startIndex++;
+        if (endIndex < startIndex) endIndex = startIndex;
+        while (segments[endIndex].end < end) endIndex++;
+        const first = segments[startIndex];
+        const last = segments[endIndex];
         const range = document.createRange();
-        range.setStart(node, match.index);
-        range.setEnd(node, match.index + match[0].length);
+        range.setStart(first.node, first.offset + match.index - first.start);
+        range.setEnd(last.node, last.offset + end - last.start);
         // Only mark text with real visible DOM geometry; never estimate Canvas glyph positions.
-        if (range.getClientRects?.().length) ranges.push(range);
+        if (hasGeometry(range)) ranges.push(range);
       }
+      parts = [];
+      segments = [];
+      length = 0;
     }
+
+    function append(node, value, offset) {
+      if (!value) return;
+      const probe = document.createRange();
+      probe.setStart(node, offset);
+      probe.setEnd(node, offset + value.length);
+      if (!hasGeometry(probe)) {
+        flush();
+        return;
+      }
+      parts.push(value);
+      segments.push({ node, offset, start: length, end: length + value.length });
+      length += value.length;
+    }
+
+    function visit(node) {
+      if (node.nodeType === 3) {
+        const value = node.data || '';
+        const newlines = /[\r\n]/g;
+        let offset = 0;
+        let newline;
+        while ((newline = newlines.exec(value)) !== null) {
+          append(node, value.slice(offset, newline.index), offset);
+          flush();
+          offset = newline.index + newline[0].length;
+        }
+        append(node, value.slice(offset), offset);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+
+      const style = window.getComputedStyle?.(node);
+      if (breaks.has(node.tagName.toUpperCase()) || hidden(node, style)) {
+        flush();
+        return;
+      }
+      // Inline descendants can form one text run. Other layout boxes delimit runs.
+      const boundary = style?.display !== 'inline' && style?.display !== 'contents';
+      if (boundary) flush();
+      for (const child of node.childNodes) visit(child);
+      if (boundary) flush();
+    }
+
+    for (const child of root.childNodes) visit(child);
+    flush();
     return ranges;
   }
 
