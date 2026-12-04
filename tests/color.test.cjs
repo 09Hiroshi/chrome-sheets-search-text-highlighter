@@ -70,7 +70,7 @@ async function openSheet(storage, order) {
   const listeners = [];
   const styles = [];
   const parent = { appendChild(style) { style.isConnected = true; styles.push(style); } };
-  const editor = { isConnected: true, getClientRects: () => [1] };
+  const editor = { isConnected: true, getClientRects: () => [1], childNodes: [{ nodeType: 3, data: 'a needle' }] };
   const search = { isConnected: true, value: 'needle', getClientRects: () => [1] };
   const document = {
     head: parent, documentElement: parent,
@@ -80,11 +80,7 @@ async function openSheet(storage, order) {
       return null;
     },
     createElement() { return { dataset: {}, isConnected: false, textContent: '', contains: () => false }; },
-    createTreeWalker() {
-      let used = false;
-      return { nextNode() { if (used) return null; used = true; return { textContent: 'a needle' }; } };
-    },
-    createRange() { return { setStart() {}, setEnd() {}, getClientRects: () => [1] }; },
+    createRange() { return { setStart() {}, setEnd() {}, getClientRects: () => [{ width: 1, height: 1 }] }; },
     addEventListener() {}
   };
   const win = {
