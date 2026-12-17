@@ -4,12 +4,13 @@
   const DEFAULT_COLOR = '#ffe082';
   const settings = document.querySelector('#color-settings');
   const radios = [...document.querySelectorAll('input[name="highlight-color"]')];
-  const customColor = document.querySelector('#custom-color');
   const preview = document.querySelector('#preview-text');
   const status = document.querySelector('#status');
   let pendingColor = null;
   let saving = false;
   let revision = 0;
+  let savedColor = DEFAULT_COLOR;
+  let statusTimer = null;
 
   function normalizeColor(value) {
     return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
@@ -29,49 +30,66 @@
   function render(value) {
     const color = normalizeColor(value);
     for (const radio of radios) radio.checked = radio.value === color;
-    customColor.value = color;
     preview.style.backgroundColor = color;
     preview.style.color = textColorFor(color);
+  }
+
+  function clearStatus() {
+    if (statusTimer !== null) clearTimeout(statusTimer);
+    statusTimer = null;
+    status.textContent = '';
+    status.className = '';
   }
 
   async function selectColor(value) {
     pendingColor = normalizeColor(value);
     render(pendingColor);
+    clearStatus();
     if (saving) return;
 
     saving = true;
-    status.textContent = '';
     let failed = false;
     while (pendingColor !== null) {
       const color = pendingColor;
       pendingColor = null;
       try {
         await chrome.storage.local.set({ highlightColor: color });
+        savedColor = color;
         failed = false;
       } catch (_) {
         failed = true;
       }
     }
     saving = false;
-    if (failed) status.textContent = '色を保存できませんでした。もう一度選んでください。';
+    if (failed) {
+      render(savedColor);
+      status.className = 'error';
+      status.textContent = '色を保存できませんでした / Could not save color.';
+    } else {
+      status.textContent = '色を保存しました / Color saved';
+      statusTimer = setTimeout(clearStatus, 4000);
+    }
   }
 
   for (const radio of radios) radio.addEventListener('change', () => {
     if (radio.checked) selectColor(radio.value);
   });
-  customColor.addEventListener('input', () => selectColor(customColor.value));
-
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !Object.hasOwn(changes, 'highlightColor')) return;
     revision += 1;
-    if (!saving) render(changes.highlightColor.newValue);
+    savedColor = normalizeColor(changes.highlightColor.newValue);
+    if (!saving) render(savedColor);
   });
 
   const initialRevision = revision;
   chrome.storage.local.get({ highlightColor: DEFAULT_COLOR }).then(values => {
-    if (revision === initialRevision) render(values.highlightColor);
+    if (revision === initialRevision) {
+      savedColor = normalizeColor(values.highlightColor);
+      render(savedColor);
+    }
   }).catch(() => {
-    status.textContent = '保存した色を読み込めませんでした。もう一度選んでください。';
+    status.className = 'error';
+    status.textContent = '色を読み込めませんでした / Could not load color.';
   }).finally(() => {
     settings.disabled = false;
   });
