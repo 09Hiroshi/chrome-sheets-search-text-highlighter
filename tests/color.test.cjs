@@ -24,10 +24,15 @@ function storageMock(initial = {}) {
   const data = { ...initial };
   const listeners = [];
   let rejectNext = false;
+  let nextGate = null;
+  let writes = 0;
   const chrome = { storage: {
     local: {
       async get(defaults) { return { ...defaults, ...data }; },
       async set(values) {
+        const gate = nextGate;
+        nextGate = null;
+        if (gate) await gate;
         await Promise.resolve();
         if (rejectNext) { rejectNext = false; throw Error('storage failure'); }
         const changes = {};
@@ -35,35 +40,72 @@ function storageMock(initial = {}) {
           changes[key] = { oldValue: data[key], newValue: value };
           data[key] = value;
         }
+        writes += 1;
         for (const listener of listeners) listener(changes, 'local');
       }
     },
     onChanged: { addListener(listener) { listeners.push(listener); } }
   } };
-  return { chrome, data, failNext() { rejectNext = true; } };
+  return {
+    chrome, data,
+    get writes() { return writes; },
+    failNext() { rejectNext = true; },
+    holdNext() {
+      let release;
+      nextGate = new Promise(resolve => { release = resolve; });
+      return release;
+    }
+  };
 }
 
 function control(value = '') {
   return {
-    value, checked: false, disabled: false, textContent: '', style: {}, listeners: {},
+    value, checked: false, disabled: false, textContent: '', style: {}, dataset: {}, listeners: {},
     addEventListener(type, fn) { this.listeners[type] = fn; },
     fire(type) { if (this.listeners[type]) this.listeners[type]({ target: this }); }
+  };
+}
+
+function fakeClock() {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map();
+  return {
+    setTimeout(callback, delay) {
+      const id = nextId++;
+      timers.set(id, { callback, due: now + delay });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    advance(ms) {
+      const end = now + ms;
+      while (true) {
+        const next = [...timers.entries()].filter(([, timer]) => timer.due <= end)
+          .sort((a, b) => a[1].due - b[1].due || a[0] - b[0])[0];
+        if (!next) break;
+        now = next[1].due;
+        timers.delete(next[0]);
+        next[1].callback();
+      }
+      now = end;
+    }
   };
 }
 
 function openPopup(storage) {
   const radios = colors.map(control);
   const settings = control();
-  const custom = control('#ffe082');
   const preview = control();
   const status = control();
-  const elements = { '#color-settings': settings, '#custom-color': custom, '#preview-text': preview, '#status': status };
+  const clock = fakeClock();
+  const elements = { '#color-settings': settings, '#preview-text': preview, '#status': status };
   const document = {
-    querySelector(selector) { return elements[selector]; },
+    querySelector(selector) { return elements[selector] || null; },
     querySelectorAll() { return radios; }
   };
-  vm.runInNewContext(read('popup.js'), { document, chrome: storage.chrome, console });
-  return { radios, settings, custom, preview, status };
+  vm.runInNewContext(read('popup.js'), { document, chrome: storage.chrome, console,
+    setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+  return { radios, settings, preview, status, clock };
 }
 
 async function openSheet(storage, order) {
@@ -125,53 +167,101 @@ async function main() {
   await tick();
   assert.equal(popup.settings.disabled, false);
   assert.equal(popup.radios[0].checked, true);
+  assert.equal(popup.status.textContent, '', 'opening the popup must not report a new save');
   assert.match(first.style.textContent, /background-color: #ffe082; color: #000000/);
+
+  // A save must not be announced until storage actually succeeds.
+  const releaseFirst = storage.holdNext();
+  popup.radios[1].checked = true;
+  popup.radios[1].fire('change');
+  await tick();
+  assert.equal(popup.status.textContent, '');
+  assert.equal(storage.data.highlightColor, undefined);
+  releaseFirst();
+  await tick();
+  assert.equal(storage.data.highlightColor, popup.radios[1].value);
+  assert.equal(popup.status.textContent, '色を保存しました / Color saved');
+
   for (const radio of popup.radios) {
     radio.checked = true;
     radio.fire('change');
     await tick();
     assert.equal(storage.data.highlightColor, radio.value);
+    assert.equal(popup.status.textContent, '色を保存しました / Color saved');
     assert.ok(first.style.textContent.includes(`background-color: ${radio.value};`));
     assert.ok(second.style.textContent.includes(`background-color: ${radio.value};`));
     assert.ok(contrastRatio(radio.value, popup.preview.style.color) >= 4.5);
   }
 
-  popup.custom.value = '#101010';
-  popup.custom.fire('input');
+  // A later choice replaces the previous four-second dismissal timer.
+  popup.clock.advance(3000);
+  popup.radios[0].checked = true;
+  popup.radios[0].fire('change');
   await tick();
-  assert.equal(storage.data.highlightColor, '#101010');
-  assert.equal(popup.radios.some(radio => radio.checked), false);
-  assert.equal(popup.preview.style.color, '#ffffff');
-  assert.ok(contrastRatio('#101010', popup.preview.style.color) >= 4.5);
-  assert.match(first.style.textContent, /background-color: #101010; color: #ffffff/);
-  assert.match(second.style.textContent, /background-color: #101010; color: #ffffff/);
+  popup.clock.advance(1000);
+  assert.equal(popup.status.textContent, '色を保存しました / Color saved');
+  popup.clock.advance(3000);
+  assert.equal(popup.status.textContent, '', 'successful feedback disappears after four seconds');
 
   const reopened = openPopup(storage);
   await tick();
-  assert.equal(reopened.custom.value, '#101010');
-  assert.equal(reopened.preview.style.backgroundColor, '#101010');
-  const third = await openSheet(storage, 'bridge-first');
-  assert.match(third.style.textContent, /background-color: #101010; color: #ffffff/);
+  assert.equal(reopened.radios[0].checked, true, 'the last preset persists on reopening');
+  assert.equal(reopened.preview.style.backgroundColor, popup.radios[0].value);
+  assert.equal(reopened.status.textContent, '', 'reopening does not pretend a new save happened');
 
-  popup.custom.value = '#ffffff';
-  popup.custom.fire('input');
-  popup.custom.value = '#123456';
-  popup.custom.fire('input');
+  // Removing the color picker must not overwrite colors saved by an older version.
+  const oldStorage = storageMock({ highlightColor: '#101010' });
+  const oldPopup = openPopup(oldStorage);
   await tick();
-  assert.equal(storage.data.highlightColor, '#123456', 'rapid changes retain the last choice');
-  assert.ok(first.style.textContent.includes('background-color: #123456;'));
+  assert.equal(oldStorage.data.highlightColor, '#101010');
+  assert.equal(oldStorage.writes, 0, 'opening does not overwrite an existing custom color');
+  assert.equal(oldPopup.radios.some(radio => radio.checked), false);
+  assert.equal(oldPopup.preview.style.backgroundColor, '#101010');
+  assert.equal(oldPopup.preview.style.color, '#ffffff');
+  assert.ok(contrastRatio('#101010', oldPopup.preview.style.color) >= 4.5);
+  const third = await openSheet(oldStorage, 'bridge-first');
+  assert.match(third.style.textContent, /background-color: #101010; color: #ffffff/);
+  oldPopup.radios[2].checked = true;
+  oldPopup.radios[2].fire('change');
+  await tick();
+  assert.equal(oldStorage.data.highlightColor, oldPopup.radios[2].value);
+  assert.ok(third.style.textContent.includes(`background-color: ${oldPopup.radios[2].value};`));
+
+  // Coalesce rapid choices while a write is in flight, and report only after the last succeeds.
+  const releaseSlow = storage.holdNext();
+  popup.radios[1].checked = true;
+  popup.radios[1].fire('change');
+  popup.radios[5].checked = true;
+  popup.radios[5].fire('change');
+  popup.radios[7].checked = true;
+  popup.radios[7].fire('change');
+  await tick();
+  assert.equal(popup.status.textContent, '');
+  assert.equal(storage.data.highlightColor, popup.radios[0].value);
+  releaseSlow();
+  await tick();
+  assert.equal(storage.data.highlightColor, popup.radios[7].value, 'rapid changes retain the last choice');
+  assert.equal(popup.status.textContent, '色を保存しました / Color saved');
+  assert.ok(first.style.textContent.includes(`background-color: ${popup.radios[7].value};`));
+  assert.ok(second.style.textContent.includes(`background-color: ${popup.radios[7].value};`));
 
   first.win.postMessage({ channel: 'sheets-search-text-highlighter-color-v1', type: 'color', color: '#fff; color:red' }, first.win.location.origin);
   await tick();
-  assert.ok(first.style.textContent.includes('background-color: #123456;'), 'invalid colors cannot enter CSS');
+  assert.ok(first.style.textContent.includes(`background-color: ${popup.radios[7].value};`), 'invalid colors cannot enter CSS');
 
+  const lastSaved = storage.data.highlightColor;
   storage.failNext();
-  popup.custom.value = '#000000';
-  popup.custom.fire('input');
+  popup.radios[1].checked = true;
+  popup.radios[1].fire('change');
   await tick();
   assert.match(popup.status.textContent, /保存できませんでした/);
-  assert.equal(storage.data.highlightColor, '#123456');
-  console.log('PASS: 8 presets, default, custom colors, contrast, live updates in multiple sheets, persistence, startup order, rapid changes, invalid input and storage failure');
+  assert.doesNotMatch(popup.status.textContent, /Color saved/);
+  assert.equal(storage.data.highlightColor, lastSaved);
+  assert.equal(popup.preview.style.backgroundColor, lastSaved, 'a failed save restores the actual color');
+  assert.equal(popup.radios[7].checked, true, 'a failed save restores the actual selected preset');
+  popup.clock.advance(10000);
+  assert.match(popup.status.textContent, /保存できませんでした/, 'save errors remain visible');
+  console.log('PASS: 8 presets, prior custom color, contrast, live updates, persistence, save feedback, timing, rapid changes, invalid input and storage failure');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
