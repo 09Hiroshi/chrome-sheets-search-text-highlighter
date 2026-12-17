@@ -1,31 +1,43 @@
 # Sheets Search Text Highlighter
 
-Google スプレッドシートで検索した語を見つけやすくする Chrome 拡張機能です。ブラウザーが文字範囲を正確に取得できるテキスト欄では、一致した文字に背景色を付けます。セルの値や書式は変更しません。
+[English](#english)
 
-## Chrome ウェブストアからインストールする
+## 日本語
 
-1. Chrome ウェブストアで [Sheets Search Text Highlighter](https://chromewebstore.google.com/detail/jiamafchcemfhbmfmajoikieigcjpfcp?utm_source=item-share-cb) を開く。
-2. 「Chrome に追加」を選びます。
-3. Chrome の確認画面で「拡張機能を追加」を選びます。
-4. Google スプレッドシートのタブを再読み込みします。
+Google スプレッドシートの検索語を、セルの編集欄などでハイライトする Chrome 拡張機能です。セルの値や書式は変更しません。
 
-## 使い方
+### インストール
 
-1. Google スプレッドシートを開き、検索（Windows / ChromeOS は `Ctrl + F`、Mac は `⌘ + F`）を使います。
-2. 検索語を入力して、一致するセルへ移動します。
-3. セルを編集中など、文字範囲を正確に取得できる欄では、一致した文字が背景色で強調されます。
-4. 拡張機能のアイコンを開き、8色の見本から背景色を選びます。
+Chrome ウェブストアで [Sheets Search Text Highlighter](https://chromewebstore.google.com/detail/jiamafchcemfhbmfmajoikieigcjpfcp?utm_source=item-share-cb) を開き、「Chrome に追加」を選択します。インストール後はスプレッドシートを再読み込みしてください。
 
-選んだ色は開いているスプレッドシートにも反映されます。背景色に合わせて文字色も自動で切り替わります。
+### 使い方
 
-## 表示について
+1. スプレッドシートで `Ctrl + F`（Mac は `⌘ + F`）を押し、検索します。
+2. 一致するセルに移動し、編集欄でハイライトを確認します。
+3. 拡張機能のアイコンから、マーカーの色を8色から選べます。
 
-通常表示中のセルは Google スプレッドシートが Canvas で描画しているため、セル内の文字だけを正確にハイライトできません。その場合、一致したセルは Google スプレッドシート標準の選択枠で示されます。文字の位置を推定して塗ることはせず、誤った箇所をハイライトしないようにしています。
+通常表示のセルや、数式バーなどの一部の入力欄では、文字単位のハイライトを表示できない場合があります。
 
-数式バーなどが入力欄として表示され、文字範囲を取得できない場合も、文字の一部をハイライトできないことがあります。
+### プライバシー
 
-## プライバシー
+検索語やセルの内容は保存・外部送信しません。選択した色はブラウザー内に保存します。
 
-拡張機能は `docs.google.com/spreadsheets` のページで動作します。検索語やセルの内容を外部に送信したり、保存したりしません。
+## English
 
-選択した色は、このブラウザー内に保存されます。
+A Chrome extension that highlights search terms in Google Sheets text editors. It does not change cell values or formatting.
+
+### Install
+
+Open [Sheets Search Text Highlighter](https://chromewebstore.google.com/detail/jiamafchcemfhbmfmajoikieigcjpfcp?utm_source=item-share-cb) in the Chrome Web Store and select **Add to Chrome**. Reload your spreadsheet after installation.
+
+### How to use
+
+1. In Google Sheets, press `Ctrl + F` (`⌘ + F` on Mac) and search for text.
+2. Go to a matching cell and check the highlighted text while editing it.
+3. Select one of eight highlight colors from the extension icon.
+
+Character-level highlighting may not be available in cells in normal view or in some input fields, including the formula bar.
+
+### Privacy
+
+Search terms and cell contents are not stored or sent externally. Your color choice is saved in the browser.
